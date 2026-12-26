@@ -14,6 +14,12 @@ export const DIRECTION = {
   LEFT: 'left'  // West: (i, j-1) -> Gap in Seq1 / Insertion in Seq1
 };
 
+// Tied paths can run into the millions for 20-letter sequences, so only this many are listed
+export const MAX_PATHS = 50;
+
+// Decimal scoring values must not turn ties like 0.1 + 0.2 = 0.3 into near-misses
+const add = (a, b) => Math.round((a + b) * 1e6) / 1e6;
+
 /**
  * Calculates the full Dynamic Programming Matrix and Backpointers
  * @param {string} seq1 - Sequence 1 (Rows / Vertical)
@@ -58,7 +64,7 @@ export function computeAlignmentMatrix(seq1, seq2, params) {
       matrix[0][j].score = 0;
       matrix[0][j].arrows = [];
     } else {
-      matrix[0][j].score = j * gapPenalty;
+      matrix[0][j].score = add(j * gapPenalty, 0);
       matrix[0][j].arrows = [DIRECTION.LEFT];
     }
     matrix[0][j].isAutoFilled = true;
@@ -66,7 +72,7 @@ export function computeAlignmentMatrix(seq1, seq2, params) {
       type: 'boundary',
       explanation: isLocal
         ? `Local alignment (Smith-Waterman) boundary initialized to 0.`
-        : `Global alignment gap penalty for leading gaps in Seq1: ${j} × (${gapPenalty}) = ${j * gapPenalty}`
+        : `Global alignment gap penalty for leading gaps in Seq1: ${j} × (${gapPenalty}) = ${matrix[0][j].score}`
     };
   }
 
@@ -76,7 +82,7 @@ export function computeAlignmentMatrix(seq1, seq2, params) {
       matrix[i][0].score = 0;
       matrix[i][0].arrows = [];
     } else {
-      matrix[i][0].score = i * gapPenalty;
+      matrix[i][0].score = add(i * gapPenalty, 0);
       matrix[i][0].arrows = [DIRECTION.UP];
     }
     matrix[i][0].isAutoFilled = true;
@@ -84,7 +90,7 @@ export function computeAlignmentMatrix(seq1, seq2, params) {
       type: 'boundary',
       explanation: isLocal
         ? `Local alignment (Smith-Waterman) boundary initialized to 0.`
-        : `Global alignment gap penalty for leading gaps in Seq2: ${i} × (${gapPenalty}) = ${i * gapPenalty}`
+        : `Global alignment gap penalty for leading gaps in Seq2: ${i} × (${gapPenalty}) = ${matrix[i][0].score}`
     };
   }
 
@@ -100,9 +106,9 @@ export function computeAlignmentMatrix(seq1, seq2, params) {
       const substScore = isMatch ? matchScore : mismatchScore;
 
       // Three potential incoming scores:
-      const diagScore = matrix[i - 1][j - 1].score + substScore;
-      const upScore = matrix[i - 1][j].score + gapPenalty;
-      const leftScore = matrix[i][j - 1].score + gapPenalty;
+      const diagScore = add(matrix[i - 1][j - 1].score, substScore);
+      const upScore = add(matrix[i - 1][j].score, gapPenalty);
+      const leftScore = add(matrix[i][j - 1].score, gapPenalty);
 
       let maxScore;
       const winningDirections = [];
@@ -161,6 +167,7 @@ export function computeAlignmentMatrix(seq1, seq2, params) {
   // 3. Traceback calculations
   let optimalPaths = [];
   let alignments = [];
+  let totalPaths = 0;
 
   if (m > 0 && n > 0) {
     if (isLocal) {
@@ -180,29 +187,20 @@ export function computeAlignmentMatrix(seq1, seq2, params) {
         }];
       } else {
         maxScoreCells.forEach(([startI, startJ]) => {
-          const res = traceBackSmithWaterman(matrix, s1, s2, startI, startJ);
+          totalPaths += countPaths(matrix, startI, startJ, true);
+          const res = traceBackSmithWaterman(matrix, s1, s2, startI, startJ, MAX_PATHS - alignments.length);
           optimalPaths.push(...res.paths);
           alignments.push(...res.alignments);
         });
       }
     } else {
       // Needleman-Wunsch: Traceback from bottom-right (m, n)
+      totalPaths = countPaths(matrix, m, n, false);
       const res = traceBackNeedlemanWunsch(matrix, s1, s2, m, n);
       optimalPaths = res.paths;
       alignments = res.alignments;
     }
   }
-
-  // Deduplicate alignments
-  const uniqueAlignments = [];
-  const seenAlignments = new Set();
-  alignments.forEach((align, idx) => {
-    const key = `${align.seq1Aligned}::${align.seq2Aligned}::${align.startPos?.i}-${align.endPos?.i}`;
-    if (!seenAlignments.has(key)) {
-      seenAlignments.add(key);
-      uniqueAlignments.push({ ...align, pathIndex: idx });
-    }
-  });
 
   return {
     seq1: s1,
@@ -211,20 +209,40 @@ export function computeAlignmentMatrix(seq1, seq2, params) {
     dimensions: { rows: m + 1, cols: n + 1 },
     matrix,
     optimalPaths,
-    alignments: uniqueAlignments.length > 0 ? uniqueAlignments : alignments,
+    alignments, // alignments[k] belongs to optimalPaths[k]
+    totalPaths,
     maxScore: isLocal ? Math.max(0, maxScoreInMatrix) : (m > 0 && n > 0 ? matrix[m][n].score : 0),
     isLocal
   };
 }
 
+/** Number of optimal paths that end in (endI, endJ), counted without walking them. */
+function countPaths(matrix, endI, endJ, isLocal) {
+  const ways = matrix.slice(0, endI + 1).map(row => row.map(() => 0));
+  for (let i = 0; i <= endI; i++) {
+    for (let j = 0; j <= endJ; j++) {
+      const { arrows, score } = matrix[i][j];
+      if (isLocal ? score <= 0 : i === 0 && j === 0) {
+        ways[i][j] = 1;
+        continue;
+      }
+      if (arrows.includes(DIRECTION.DIAG)) ways[i][j] += ways[i - 1][j - 1];
+      if (arrows.includes(DIRECTION.UP)) ways[i][j] += ways[i - 1][j];
+      if (arrows.includes(DIRECTION.LEFT)) ways[i][j] += ways[i][j - 1];
+    }
+  }
+  return ways[endI][endJ];
+}
+
 /**
- * Needleman-Wunsch Global Alignment Traceback (Finds all optimal paths from (m, n) to (0, 0))
+ * Needleman-Wunsch Global Alignment Traceback (Finds up to MAX_PATHS optimal paths from (m, n) to (0, 0))
  */
 function traceBackNeedlemanWunsch(matrix, s1, s2, startI, startJ) {
   const paths = [];
   const alignments = [];
 
   function dfs(i, j, currentPath, currentS1, currentS2) {
+    if (paths.length >= MAX_PATHS) return;
     if (i === 0 && j === 0) {
       paths.push([...currentPath, [0, 0]]);
       const revS1 = currentS1.split('').reverse().join('');
@@ -263,11 +281,12 @@ function traceBackNeedlemanWunsch(matrix, s1, s2, startI, startJ) {
 /**
  * Smith-Waterman Local Alignment Traceback (Starts from (startI, startJ) and stops at score <= 0)
  */
-function traceBackSmithWaterman(matrix, s1, s2, startI, startJ) {
+function traceBackSmithWaterman(matrix, s1, s2, startI, startJ, limit) {
   const paths = [];
   const alignments = [];
 
   function dfs(i, j, currentPath, currentS1, currentS2) {
+    if (paths.length >= limit) return;
     const cell = matrix[i][j];
     const newPath = [...currentPath, [i, j]];
 

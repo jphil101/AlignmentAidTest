@@ -432,7 +432,7 @@ body {
 .matrix-wrapper {
   display: inline-block;
   min-width: 100%;
-  transition: transform 0.2s ease;
+  zoom: var(--matrix-zoom, 1);
 }
 
 /* DP Table */
@@ -751,6 +751,12 @@ th.header-idx {
 
 .val-incorrect {
   animation: fadeIncorrect20s 20s cubic-bezier(0.2, 0, 0.1, 1) forwards !important;
+}
+
+/* Right or wrong score, but the drawn arrows are not the winning directions */
+.arrows-incorrect {
+  outline: 3px solid #f59e0b;
+  outline-offset: -3px;
 }
 
 @keyframes fadeCorrect20s {

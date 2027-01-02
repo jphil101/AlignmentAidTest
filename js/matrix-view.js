@@ -504,7 +504,7 @@ export class MatrixView {
       input.addEventListener('input', (e) => {
         const i = parseInt(e.target.dataset.i, 10);
         const j = parseInt(e.target.dataset.j, 10);
-        const cleanVal = e.target.value.replace(/[^0-9-]/g, '');
+        const cleanVal = e.target.value.replace(/[−–]/g, '-').replace(',', '.').replace(/[^0-9.-]/g, '');
         e.target.value = cleanVal;
         this.userScores[`${i},${j}`] = cleanVal;
         this.onCellChange({ i, j, score: cleanVal });
@@ -689,6 +689,7 @@ export class MatrixView {
     let totalFilled = 0;
     let correctCount = 0;
     let incorrectCount = 0;
+    let arrowErrors = 0;
     let totalCells = (rows - 1) * (cols - 1);
 
     for (let i = 1; i < rows; i++) {
@@ -714,6 +715,14 @@ export class MatrixView {
             cellElem.classList.add('val-incorrect');
           }
         }
+
+        // Arrows are optional, but once a cell has any they have to be the right ones
+        const drawn = this.userArrows[key];
+        const expected = matrix[i][j].arrows;
+        if (drawn && drawn.size > 0 && (drawn.size !== expected.length || !expected.every(dir => drawn.has(dir)))) {
+          arrowErrors++;
+          cellElem.classList.add('arrows-incorrect');
+        }
       }
     }
 
@@ -725,6 +734,7 @@ export class MatrixView {
       totalFilled,
       correctCount,
       incorrectCount,
+      arrowErrors,
       totalCells,
       isComplete: totalFilled === totalCells && incorrectCount === 0
     };
@@ -736,8 +746,8 @@ export class MatrixView {
       this.validationTimer = null;
     }
     if (this.container) {
-      this.container.querySelectorAll('.val-correct, .val-incorrect').forEach(el => {
-        el.classList.remove('val-correct', 'val-incorrect');
+      this.container.querySelectorAll('.val-correct, .val-incorrect, .arrows-incorrect').forEach(el => {
+        el.classList.remove('val-correct', 'val-incorrect', 'arrows-incorrect');
       });
     }
   }
@@ -866,7 +876,7 @@ export class MatrixView {
 
   renderAlignmentSummary() {
     if (!this.data || !this.alignmentContainer) return;
-    const { alignments, params, isLocal, maxScore } = this.data;
+    const { alignments, totalPaths, isLocal, maxScore } = this.data;
 
     if (!alignments || alignments.length === 0) {
       this.alignmentContainer.innerHTML = `<div class="empty-state">No alignment available for current inputs.</div>`;
@@ -874,13 +884,12 @@ export class MatrixView {
     }
 
     const currentAlign = alignments[this.activeTracebackPath] || alignments[0];
-    const totalPaths = alignments.length;
 
     let pathSelectorHTML = '';
-    if (totalPaths > 1) {
+    if (alignments.length > 1) {
       pathSelectorHTML = `
         <div class="path-switcher">
-          <span class="path-label"><strong>Optimal Traceback Paths (${totalPaths} ties found):</strong></span>
+          <span class="path-label"><strong>Optimal Traceback Paths (${totalPaths.toLocaleString()} ties found${totalPaths > alignments.length ? `, first ${alignments.length} shown` : ''}):</strong></span>
           <div class="btn-group-paths">
             ${alignments.map((a, idx) => `
               <button class="btn btn-path ${idx === this.activeTracebackPath ? 'btn-path-active' : ''}" data-path-idx="${idx}">

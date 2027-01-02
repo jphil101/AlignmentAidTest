@@ -56,7 +56,7 @@ export function getCharColor(char) {
  */
 export function createCharBadgeHTML(char, extraClass = '') {
   if (!char) return '';
-  const upper = String(char).toUpperCase();
+  const upper = String(char).toUpperCase().replace(/[&<>"]/g, '');
   const info = getCharColor(upper);
   return `<span class="char-badge ${extraClass}" style="background-color: ${info.bg}; color: ${info.text};" title="${info.label} (${info.group})">${upper}</span>`;
 }

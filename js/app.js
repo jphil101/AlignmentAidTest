@@ -119,8 +119,14 @@ class DynamicProgrammingApp {
 
     // Sequence Inputs
     const onSeqChange = () => {
-      this.seq1 = (this.seq1Input.value || '').toUpperCase().trim();
-      this.seq2 = (this.seq2Input.value || '').toUpperCase().trim();
+      // Letters only: spaces, digits and gaps from a pasted sequence are not residues
+      [this.seq1Input, this.seq2Input].forEach(input => {
+        const letters = input.value.replace(/[^a-z]/gi, '');
+        if (letters !== input.value) input.value = letters;
+      });
+      this.seq1 = this.seq1Input.value.toUpperCase();
+      this.seq2 = this.seq2Input.value.toUpperCase();
+      if (this.presetSelect) this.presetSelect.value = '';
       this.updateSequencePreviews();
       this.updateApp();
     };
@@ -141,15 +147,22 @@ class DynamicProgrammingApp {
 
     // Scoring Parameters
     const onScoreParamChange = () => {
-      this.matchScore = Number(this.matchInput.value) || 0;
-      this.mismatchScore = Number(this.mismatchInput.value) || 0;
-      this.gapPenalty = Number(this.gapInput.value) || 0;
+      // Half-typed values such as "-" read as empty: keep the last score until there is a number
+      const read = (input, last) => (input.value.trim() === '' ? last : Number(input.value));
+      this.matchScore = read(this.matchInput, this.matchScore);
+      this.mismatchScore = read(this.mismatchInput, this.mismatchScore);
+      this.gapPenalty = read(this.gapInput, this.gapPenalty);
+      if (this.presetSelect) this.presetSelect.value = '';
       this.updateApp();
     };
 
     if (this.matchInput) this.matchInput.addEventListener('input', onScoreParamChange);
     if (this.mismatchInput) this.mismatchInput.addEventListener('input', onScoreParamChange);
     if (this.gapInput) this.gapInput.addEventListener('input', onScoreParamChange);
+    // Leaving a box empty puts the score that is in use back into it
+    [[this.matchInput, 'matchScore'], [this.mismatchInput, 'mismatchScore'], [this.gapInput, 'gapPenalty']].forEach(([input, field]) => {
+      if (input) input.addEventListener('blur', () => { if (input.value.trim() === '') input.value = this[field]; });
+    });
 
     // Presets
     if (this.presetSelect) {
@@ -322,6 +335,7 @@ class DynamicProgrammingApp {
     });
 
     this.matrixView.setData(this.truthData);
+    this.setZoom(this.zoomLevel);
     this.updateSequencePreviews();
   }
 
@@ -337,7 +351,10 @@ class DynamicProgrammingApp {
     const pct = ((result.correctCount / result.totalFilled) * 100).toFixed(0);
     const msg = `Checked all ${result.totalFilled} filled cells: ${result.correctCount} correct (${pct}%), ${result.incorrectCount} incorrect. Feedback will fade over 20s.`;
 
-    if (result.isComplete) {
+    if (result.arrowErrors > 0) {
+      const cells = result.arrowErrors === 1 ? '1 cell has' : `${result.arrowErrors} cells have`;
+      this.showToast(`Scores: ${result.correctCount} of ${result.totalFilled} correct. Arrows: ${cells} a wrong or missing arrow (outlined in amber).`, 'error');
+    } else if (result.isComplete) {
       this.showToast(`🎉 Outstanding! All ${result.totalCells} cells are 100% correct!`, 'success');
     } else if (result.incorrectCount === 0) {
       this.showToast(`✨ Great job! All ${result.correctCount} filled cells are correct! (${result.totalFilled}/${result.totalCells} completed)`, 'success');
@@ -430,10 +447,9 @@ class DynamicProgrammingApp {
 
   setZoom(val) {
     this.zoomLevel = Number(val.toFixed(1));
-    const wrappers = document.querySelectorAll('.matrix-wrapper');
-    wrappers.forEach(w => {
-      w.style.transform = `scale(${this.zoomLevel})`;
-      w.style.transformOrigin = 'top left';
+    // On the containers, because the matrices inside them are rebuilt after every action
+    [this.interactiveMatrixContainer, this.answerMatrixContainer].forEach(el => {
+      if (el) el.style.setProperty('--matrix-zoom', this.zoomLevel);
     });
     const zoomText = document.getElementById('zoom-display-value');
     if (zoomText) {
@@ -444,7 +460,7 @@ class DynamicProgrammingApp {
   exportAlignmentReport() {
     if (!this.truthData) return;
     const { seq1, seq2, params, alignments, maxScore, dimensions } = this.truthData;
-    const align = alignments[0] || {};
+    const align = alignments[this.matrixView.activeTracebackPath] || alignments[0] || {};
 
     const report = [
       `=============================================================`,
@@ -474,8 +490,13 @@ class DynamicProgrammingApp {
     navigator.clipboard.writeText(report).then(() => {
       this.showToast('Copied full alignment report to clipboard!', 'success');
     }).catch(() => {
-      console.log(report);
-      this.showToast('Alignment report logged to browser console.', 'info');
+      // Clipboard blocked: hand it over as a file instead
+      const link = document.createElement('a');
+      link.href = URL.createObjectURL(new Blob([report], { type: 'text/plain' }));
+      link.download = 'alignment-report.txt';
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+      this.showToast('Saved the alignment report as a text file.', 'success');
     });
   }
 
